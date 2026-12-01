@@ -3,6 +3,7 @@ import '../../inventario/datos/modelo_producto.dart';
 import '../../inventario/datos/repositorio_inventario.dart';
 import '../datos/modelo_venta.dart';
 import '../datos/repositorio_ventas.dart';
+import '../datos/buscador_productos.dart';
 
 class PantallaNuevaVenta extends StatefulWidget {
   const PantallaNuevaVenta({super.key});
@@ -57,15 +58,10 @@ class _PantallaNuevaVentaState extends State<PantallaNuevaVenta> {
   }
 
   void _filtrarProductos(String texto) {
-    final t = texto.toLowerCase();
     setState(() {
-      _filtrados = t.isEmpty
+      _filtrados = texto.trim().isEmpty
           ? _productos
-          : _productos
-              .where((p) =>
-                  p.nombre.toLowerCase().contains(t) ||
-                  p.sinonimos.any((s) => s.toLowerCase().contains(t)))
-              .toList();
+          : BuscadorProductos.buscar(_productos, texto);
     });
   }
 
