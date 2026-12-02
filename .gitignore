@@ -19,3 +19,5 @@ android/app/build.gradle.kts.local
 .idea/
 *.iml
 .vscode/
+
+android/.kotlin/
