@@ -4,6 +4,8 @@ import '../../inventario/datos/repositorio_inventario.dart';
 import '../datos/modelo_venta.dart';
 import '../datos/repositorio_ventas.dart';
 import '../datos/buscador_productos.dart';
+import '../datos/servicio_voz.dart';
+import '../datos/parser_comando_voz.dart';
 
 class PantallaNuevaVenta extends StatefulWidget {
   const PantallaNuevaVenta({super.key});
@@ -17,12 +19,17 @@ class _PantallaNuevaVentaState extends State<PantallaNuevaVenta> {
   final _repoVentas     = RepositorioVentas();
   final _busqueda       = TextEditingController();
 
-  List<ModeloProducto> _productos  = [];
-  List<ModeloProducto> _filtrados  = [];
+  List<ModeloProducto> _productos   = [];
+  List<ModeloProducto> _filtrados   = [];
   final List<_ItemCarrito> _carrito = [];
   String _metodoPago = 'efectivo';
   bool _cargando     = true;
   bool _cobrando     = false;
+
+  final _voz        = ServicioVoz();
+  bool _escuchando  = false;
+  bool _ventaPorVoz = false;
+  String _textoVoz  = '';
 
   @override
   void initState() {
@@ -32,6 +39,7 @@ class _PantallaNuevaVentaState extends State<PantallaNuevaVenta> {
 
   @override
   void dispose() {
+    _voz.detener();
     _busqueda.dispose();
     super.dispose();
   }
@@ -105,6 +113,145 @@ class _PantallaNuevaVentaState extends State<PantallaNuevaVenta> {
     });
   }
 
+  // ── Voz ────────────────────────────────────────────────
+
+  Future<void> _alternarMicrofono() async {
+    if (_escuchando) {
+      await _voz.detener();
+      setState(() => _escuchando = false);
+      return;
+    }
+
+    final ok = await _voz.iniciar(onError: (m) {
+      if (!mounted) return;
+      final textoActual = _textoVoz;
+      setState(() {
+        _escuchando = false;
+        _textoVoz = '';
+      });
+
+      // Estos dos no son fallos: no se oyó nada o se cortó por silencio
+      if (m == 'error_speech_timeout' || m == 'error_no_match') {
+        if (textoActual.trim().isNotEmpty) {
+          _procesarComando(textoActual); // aprovecha lo que alcanzó a entender
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('No te escuché. Toca el micrófono y habla enseguida'),
+            backgroundColor: Colors.orange,
+          ));
+        }
+        return;
+      }
+
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('Error de voz: $m'),
+        backgroundColor: Colors.red,
+      ));
+    });
+
+    if (!ok) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Micrófono no disponible o permiso denegado'),
+        backgroundColor: Colors.orange,
+      ));
+      return;
+    }
+
+    setState(() {
+      _escuchando = true;
+      _textoVoz   = '';
+    });
+
+    await _voz.escuchar(onResultado: (texto, finalizado) {
+      if (!mounted) return;
+      setState(() => _textoVoz = texto);
+      if (finalizado && texto.trim().isNotEmpty) {
+        setState(() => _escuchando = false);
+        _procesarComando(texto);
+      }
+    });
+  }
+
+  void _agregarCantidad(ModeloProducto p, int cantidad) {
+    final enCarrito = _cantidadEnCarrito(p.idProducto);
+    if (enCarrito + cantidad > p.stockActual) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('Solo hay ${p.stockActual} de "${p.nombre}"'),
+        backgroundColor: Colors.orange,
+      ));
+      return;
+    }
+    setState(() {
+      final i = _carrito.indexWhere((c) => c.producto.idProducto == p.idProducto);
+      if (i >= 0) {
+        _carrito[i].cantidad += cantidad;
+      } else {
+        _carrito.add(_ItemCarrito(producto: p, cantidad: cantidad));
+      }
+      _ventaPorVoz = true;
+    });
+  }
+
+  Future<void> _procesarComando(String texto) async {
+    final cmd = ParserComandoVoz.interpretar(texto);
+    if (cmd == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('No entendí, intenta de nuevo'),
+        backgroundColor: Colors.orange,
+      ));
+      return;
+    }
+
+    final opciones = BuscadorProductos.buscar(_productos, cmd.producto)
+        .where((p) => p.stockActual > 0)
+        .take(3)
+        .toList();
+
+    if (opciones.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('No encontré "${cmd.producto}"'),
+        backgroundColor: Colors.orange,
+      ));
+      return;
+    }
+
+    // Siempre se confirma: el reconocimiento de voz puede fallar
+    await showModalBottomSheet(
+      context: context,
+      showDragHandle: true,
+      builder: (_) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Text('Escuché: "$texto"',
+                  style: const TextStyle(color: Colors.grey)),
+            ),
+            ...opciones.map((p) => ListTile(
+                  leading: const Icon(Icons.add_shopping_cart),
+                  title: Text('${cmd.cantidad} × ${p.nombre}'),
+                  subtitle: Text(
+                      '\$${(p.precioVenta * cmd.cantidad).toStringAsFixed(0)}'),
+                  onTap: () {
+                    Navigator.pop(context);
+                    _agregarCantidad(p, cmd.cantidad);
+                  },
+                )),
+            ListTile(
+              leading: const Icon(Icons.close),
+              title: const Text('Cancelar'),
+              onTap: () => Navigator.pop(context),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ── Totales y cobro ────────────────────────────────────
+
   double get _total => _carrito.fold(
       0, (sum, i) => sum + (i.producto.precioVenta * i.cantidad));
 
@@ -129,6 +276,7 @@ class _PantallaNuevaVentaState extends State<PantallaNuevaVenta> {
     try {
       await _repoVentas.crearVenta(
         metodoPago: _metodoPago,
+        fuePorVoz: _ventaPorVoz,
         items: _carrito
             .map((i) => ModeloVentaItem(
                   idProducto: i.producto.idProducto,
@@ -176,6 +324,8 @@ class _PantallaNuevaVentaState extends State<PantallaNuevaVenta> {
     }
   }
 
+  // ── Pantalla ───────────────────────────────────────────
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -201,30 +351,53 @@ class _PantallaNuevaVentaState extends State<PantallaNuevaVenta> {
       ),
       body: Column(
         children: [
-          // Búsqueda
+          // Búsqueda + micrófono
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
-            child: TextField(
-              controller: _busqueda,
-              decoration: InputDecoration(
-                hintText: 'Buscar producto...',
-                prefixIcon: const Icon(Icons.search),
-                isDense: true,
-                suffixIcon: _busqueda.text.isNotEmpty
-                    ? IconButton(
-                        icon: const Icon(Icons.clear),
-                        onPressed: () {
-                          _busqueda.clear();
-                          _filtrarProductos('');
-                        },
-                      )
-                    : null,
-                border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12)),
-              ),
-              onChanged: _filtrarProductos,
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _busqueda,
+                    decoration: InputDecoration(
+                      hintText: 'Buscar producto...',
+                      prefixIcon: const Icon(Icons.search),
+                      isDense: true,
+                      suffixIcon: _busqueda.text.isNotEmpty
+                          ? IconButton(
+                              icon: const Icon(Icons.clear),
+                              onPressed: () {
+                                _busqueda.clear();
+                                _filtrarProductos('');
+                              },
+                            )
+                          : null,
+                      border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12)),
+                    ),
+                    onChanged: _filtrarProductos,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                IconButton.filled(
+                  iconSize: 28,
+                  style: IconButton.styleFrom(
+                    backgroundColor: _escuchando ? Colors.red : null,
+                  ),
+                  icon: Icon(_escuchando ? Icons.stop : Icons.mic),
+                  onPressed: _alternarMicrofono,
+                ),
+              ],
             ),
           ),
+          if (_escuchando)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Text(
+                _textoVoz.isEmpty ? 'Escuchando...' : '"$_textoVoz"',
+                style: const TextStyle(color: Colors.red),
+              ),
+            ),
 
           // Productos (siempre visibles)
           Expanded(
