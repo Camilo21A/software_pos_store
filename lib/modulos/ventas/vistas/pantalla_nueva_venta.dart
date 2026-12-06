@@ -6,6 +6,7 @@ import '../datos/repositorio_ventas.dart';
 import '../datos/buscador_productos.dart';
 import '../datos/servicio_voz.dart';
 import '../datos/parser_comando_voz.dart';
+import '../datos/servicio_tts.dart';
 
 class PantallaNuevaVenta extends StatefulWidget {
   const PantallaNuevaVenta({super.key});
@@ -27,6 +28,7 @@ class _PantallaNuevaVentaState extends State<PantallaNuevaVenta> {
   bool _cobrando     = false;
 
   final _voz        = ServicioVoz();
+  final _tts = ServicioTts();
   bool _escuchando  = false;
   bool _ventaPorVoz = false;
   String _textoVoz  = '';
@@ -40,6 +42,7 @@ class _PantallaNuevaVentaState extends State<PantallaNuevaVenta> {
   @override
   void dispose() {
     _voz.detener();
+    _tts.detener();      // ← NUEVO
     _busqueda.dispose();
     super.dispose();
   }
@@ -191,6 +194,11 @@ class _PantallaNuevaVentaState extends State<PantallaNuevaVenta> {
       }
       _ventaPorVoz = true;
     });
+
+    // ← NUEVO: se habla después del setState, para que _total ya incluya lo agregado
+    _tts.hablar(
+      'Agregado: $cantidad ${p.nombre}. Total: ${_total.toStringAsFixed(0)} pesos',
+    );
   }
 
   Future<void> _procesarComando(String texto) async {
