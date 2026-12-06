@@ -7,6 +7,8 @@ import '../../inventario/vistas/pantalla_inventario.dart';
 import '../../ventas/vistas/pantalla_nueva_venta.dart';
 import '../../ventas/vistas/pantalla_historial_ventas.dart';
 import '../../inventario/vistas/pantalla_nueva_entrada.dart';
+import '../../ventas/datos/repositorio_ventas.dart';
+import '../../ventas/datos/modelo_resumen_dia.dart';
 
 class PantallaPrincipal extends StatefulWidget {
   const PantallaPrincipal({super.key});
@@ -17,8 +19,14 @@ class PantallaPrincipal extends StatefulWidget {
 
 class _PantallaPrincipalState extends State<PantallaPrincipal> {
   final _repositorio = RepositorioAuth();
+  final _repositorioVentas = RepositorioVentas();
+
   bool _cerrandoSesion = false;
-  SesionUsuario? _sesion; // ← viene del backend, no hardcodeado
+  SesionUsuario? _sesion;
+
+  ModeloResumenDia? _resumenDelDia;
+  bool _cargandoResumen = false;
+  String? _errorResumen;
 
   @override
   void initState() {
@@ -28,8 +36,30 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
 
   Future<void> _cargarSesion() async {
     final sesion = await _repositorio.obtenerSesionActual();
-    if (mounted) {
-      setState(() => _sesion = sesion);
+    if (!mounted) return;
+    setState(() => _sesion = sesion);
+
+    // El admin no tiene tienda, así que solo cargamos el resumen para tiendas
+    if (sesion != null && !sesion.esAdmin) {
+      await _cargarResumen();
+    }
+  }
+
+  Future<void> _cargarResumen() async {
+    setState(() {
+      _cargandoResumen = true;
+      _errorResumen = null;
+    });
+
+    try {
+      final resumen = await _repositorioVentas.obtenerResumenDia();
+      if (!mounted) return;
+      setState(() => _resumenDelDia = resumen);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _errorResumen = 'No se pudo cargar el resumen del día');
+    } finally {
+      if (mounted) setState(() => _cargandoResumen = false);
     }
   }
 
@@ -44,9 +74,29 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
     }
   }
 
+  // Abre una pantalla y, al volver, refresca el dashboard
+  // (por si se hizo una venta o una entrada de mercancía)
+  Future<void> _abrirPantalla(Widget pantallaDestino) async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => pantallaDestino),
+    );
+    if (mounted && _sesion != null && !_sesion!.esAdmin) {
+      _cargarResumen();
+    }
+  }
+
+  // Convierte 50808.0 en "$50.808"
+  String _formatearPesos(double valor) {
+    final textoConPuntos = valor.round().toString().replaceAllMapped(
+      RegExp(r'\B(?=(\d{3})+(?!\d))'),
+          (coincidencia) => '.',
+    );
+    return '\$$textoConPuntos';
+  }
+
   @override
   Widget build(BuildContext context) {
-    // Mientras carga la sesión muestra un loader
     if (_sesion == null) {
       return const Scaffold(
         body: Center(child: CircularProgressIndicator()),
@@ -73,70 +123,197 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
           ),
         ],
       ),
-      body: Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            // Solo aparece si es admin real
-            if (_sesion!.esAdmin) ...[
-              ElevatedButton.icon(
-                icon: const Icon(Icons.store),
-                label: const Text('Administrar tiendas'),
-                onPressed: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => const PantallaAdminTiendas(),
+      body: _sesion!.esAdmin ? _construirVistaAdmin() : _construirVistaTienda(),
+    );
+  }
+
+  Widget _construirVistaAdmin() {
+    return Center(
+      child: ElevatedButton.icon(
+        icon: const Icon(Icons.store),
+        label: const Text('Administrar tiendas'),
+        onPressed: () => _abrirPantalla(const PantallaAdminTiendas()),
+      ),
+    );
+  }
+
+  Widget _construirVistaTienda() {
+    return RefreshIndicator(
+      onRefresh: _cargarResumen,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.all(16),
+        children: [
+          Text(
+            'Resumen de hoy',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+          const SizedBox(height: 12),
+          _construirSeccionResumen(),
+          const SizedBox(height: 24),
+          _construirBotonesNavegacion(),
+        ],
+      ),
+    );
+  }
+
+  Widget _construirSeccionResumen() {
+    if (_cargandoResumen && _resumenDelDia == null) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 32),
+        child: Center(child: CircularProgressIndicator()),
+      );
+    }
+
+    if (_errorResumen != null && _resumenDelDia == null) {
+      return Column(
+        children: [
+          Text(_errorResumen!, style: const TextStyle(color: Colors.red)),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            icon: const Icon(Icons.refresh),
+            label: const Text('Reintentar'),
+            onPressed: _cargarResumen,
+          ),
+        ],
+      );
+    }
+
+    final resumen = _resumenDelDia!;
+    final hayStockBajo = resumen.cantidadProductosStockBajo > 0;
+
+    return GridView.count(
+      crossAxisCount: 2,
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      mainAxisSpacing: 12,
+      crossAxisSpacing: 12,
+      childAspectRatio: 1.25,
+      children: [
+        _TarjetaResumen(
+          icono: Icons.attach_money,
+          titulo: 'Vendido hoy',
+          valor: _formatearPesos(resumen.totalVendido),
+          colorIcono: Colors.green,
+        ),
+        _TarjetaResumen(
+          icono: Icons.receipt_long,
+          titulo: 'Transacciones',
+          valor: '${resumen.cantidadTransacciones}',
+          colorIcono: Colors.blue,
+        ),
+        _TarjetaResumen(
+          icono: Icons.trending_up,
+          titulo: 'Ganancia estimada',
+          valor: _formatearPesos(resumen.gananciaEstimada),
+          colorIcono: Colors.teal,
+        ),
+        _TarjetaResumen(
+          icono: Icons.star,
+          titulo: 'Más vendido',
+          valor: resumen.nombreProductoMasVendido ?? 'Sin ventas',
+          detalle: resumen.nombreProductoMasVendido != null
+              ? '${resumen.unidadesProductoMasVendido} uds.'
+              : null,
+          colorIcono: Colors.orange,
+        ),
+        _TarjetaResumen(
+          icono: hayStockBajo ? Icons.warning_amber : Icons.check_circle,
+          titulo: 'Stock bajo',
+          valor: hayStockBajo
+              ? '${resumen.cantidadProductosStockBajo} productos'
+              : 'Todo en orden',
+          colorIcono: hayStockBajo ? Colors.red : Colors.green,
+          alPresionar: () => _abrirPantalla(const PantallaInventario()),
+        ),
+      ],
+    );
+  }
+
+  Widget _construirBotonesNavegacion() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ElevatedButton.icon(
+          icon: const Icon(Icons.point_of_sale),
+          label: const Text('Nueva venta'),
+          onPressed: () => _abrirPantalla(const PantallaNuevaVenta()),
+        ),
+        const SizedBox(height: 12),
+        ElevatedButton.icon(
+          icon: const Icon(Icons.inventory_2),
+          label: const Text('Inventario'),
+          onPressed: () => _abrirPantalla(const PantallaInventario()),
+        ),
+        const SizedBox(height: 12),
+        ElevatedButton.icon(
+          icon: const Icon(Icons.receipt_long),
+          label: const Text('Historial de ventas'),
+          onPressed: () => _abrirPantalla(const PantallaHistorialVentas()),
+        ),
+        const SizedBox(height: 12),
+        ElevatedButton.icon(
+          icon: const Icon(Icons.local_shipping),
+          label: const Text('Entrada de mercancía'),
+          onPressed: () => _abrirPantalla(const PantallaNuevaEntrada()),
+        ),
+      ],
+    );
+  }
+}
+
+class _TarjetaResumen extends StatelessWidget {
+  final IconData icono;
+  final String titulo;
+  final String valor;
+  final String? detalle;
+  final Color colorIcono;
+  final VoidCallback? alPresionar;
+
+  const _TarjetaResumen({
+    required this.icono,
+    required this.titulo,
+    required this.valor,
+    required this.colorIcono,
+    this.detalle,
+    this.alPresionar,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: alPresionar,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Icon(icono, color: colorIcono, size: 28),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    valor,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
-                ),
+                  if (detalle != null)
+                    Text(detalle!, style: const TextStyle(fontSize: 12)),
+                  Text(
+                    titulo,
+                    style: TextStyle(fontSize: 12, color: Colors.grey[700]),
+                  ),
+                ],
               ),
-              const SizedBox(height: 12),
             ],
-
-            // Solo aparece si NO es admin
-            if (!_sesion!.esAdmin) ...[
-              ElevatedButton.icon(
-                icon: const Icon(Icons.point_of_sale),
-                label: const Text('Nueva venta'),
-                onPressed: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const PantallaNuevaVenta()),
-                ),
-              ),
-              const SizedBox(height: 12),
-              ElevatedButton.icon(
-                icon: const Icon(Icons.inventory_2),
-                label: const Text('Inventario'),
-                onPressed: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const PantallaInventario()),
-                ),
-              ),
-              const SizedBox(height: 12),
-              ElevatedButton.icon(
-                icon: const Icon(Icons.receipt_long),
-                label: const Text('Historial de ventas'),
-                onPressed: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const PantallaHistorialVentas()),
-                ),
-              ),
-              const SizedBox(height: 12),
-              ElevatedButton.icon(
-                icon: const Icon(Icons.local_shipping),
-                label: const Text('Entrada de mercancía'),
-                onPressed: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const PantallaNuevaEntrada()),
-                ),
-              ),
-              const SizedBox(height: 12),
-            ],
-
-            const Text(
-              'Bienvenido. Aquí irá el dashboard (RF-09).',
-              style: TextStyle(fontSize: 16),
-            ),
-          ],
+          ),
         ),
       ),
     );
