@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import '../../../nucleo/red/cliente_http.dart';
 import '../../autenticacion/datos/repositorio_auth.dart';
 import 'modelo_venta.dart';
+import 'modelo_resumen_dia.dart';
 
 class RepositorioVentas {
   final Dio _dio = ClienteHttp.dio;
@@ -56,5 +57,13 @@ class RepositorioVentas {
       options: await _opciones(),
     );
     return ModeloVenta.fromJson(r.data);
+  }
+
+  Future<ModeloResumenDia> obtenerResumenDia() async {
+    final respuesta = await _dio.get(
+      '/ventas/resumen/',
+      options: await _opciones(),
+    );
+    return ModeloResumenDia.fromJson(respuesta.data);
   }
 }
