@@ -15,3 +15,5 @@ A few resources to get you started if this is your first Flutter project:
 For help getting started with Flutter development, view the
 [online documentation](https://docs.flutter.dev/), which offers tutorials,
 samples, guidance on mobile development, and a full API reference.
+
+* **Documento de historias de usuario y tablero Kanban:** [Ver documento en Google Drive](https://docs.google.com/document/d/1OSZzDS3b-FuXHEEGSSf8PFA6PJpr4zJ_/edit?usp=sharing&ouid=101970530278613761047&rtpof=true&sd=true)
