@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../datos/modelo_producto.dart';
 import '../datos/repositorio_inventario.dart';
 import 'pantalla_formulario_producto.dart';
+import '../../autenticacion/datos/repositorio_auth.dart';
 
 class PantallaInventario extends StatefulWidget {
   final bool soloArchivados;
@@ -17,11 +18,18 @@ class _PantallaInventarioState extends State<PantallaInventario> {
   List<ModeloProducto> _productos = [];
   bool _cargando  = true;
   String? _error;
+  bool _puedeEditar = false;
 
   @override
   void initState() {
     super.initState();
+    _cargarRol();
     _cargarProductos();
+  }
+
+  Future<void> _cargarRol() async {
+    final s = await RepositorioAuth().obtenerSesionActual();
+    if (mounted) setState(() => _puedeEditar = s?.esPropietario ?? false);
   }
 
   Future<void> _cargarProductos({String? nombre}) async {
@@ -125,7 +133,7 @@ class _PantallaInventarioState extends State<PantallaInventario> {
       appBar: AppBar(
         title: Text(widget.soloArchivados ? 'Productos archivados' : 'Inventario'),
         actions: [
-          if (!widget.soloArchivados) ...[
+          if (!widget.soloArchivados && _puedeEditar) ...[
             IconButton(
               icon: const Icon(Icons.category_outlined),
               tooltip: 'Nueva categoría',
@@ -149,7 +157,7 @@ class _PantallaInventarioState extends State<PantallaInventario> {
           ),
         ],
       ),
-      floatingActionButton: widget.soloArchivados
+      floatingActionButton: (widget.soloArchivados || !_puedeEditar)
           ? null
           : FloatingActionButton.extended(
         icon: const Icon(Icons.add),
@@ -220,6 +228,7 @@ class _PantallaInventarioState extends State<PantallaInventario> {
               itemBuilder: (_, i) => _TarjetaProducto(
                 producto:       _productos[i],
                 soloArchivados: widget.soloArchivados,
+                puedeEditar:    _puedeEditar,
                 onEditar: () async {
                   await Navigator.push(context,
                     MaterialPageRoute(
@@ -244,6 +253,7 @@ class _PantallaInventarioState extends State<PantallaInventario> {
 class _TarjetaProducto extends StatelessWidget {
   final ModeloProducto producto;
   final bool soloArchivados;
+  final bool puedeEditar;
   final VoidCallback onEditar;
   final VoidCallback onArchivar;
   final VoidCallback onDesarchivar;
@@ -251,6 +261,7 @@ class _TarjetaProducto extends StatelessWidget {
   const _TarjetaProducto({
     required this.producto,
     required this.soloArchivados,
+    required this.puedeEditar,
     required this.onEditar,
     required this.onArchivar,
     required this.onDesarchivar,
@@ -326,7 +337,9 @@ class _TarjetaProducto extends StatelessWidget {
               ),
           ],
         ),
-        trailing: soloArchivados
+        trailing: !puedeEditar
+            ? null
+            : soloArchivados
             ? PopupMenuButton(
           itemBuilder: (_) => [
             const PopupMenuItem(

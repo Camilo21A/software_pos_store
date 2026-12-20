@@ -3,6 +3,7 @@ import '../datos/repositorio_auth.dart';
 import '../datos/modelo_usuario.dart';
 import 'pantalla_login.dart';
 import 'pantalla_admin_tiendas.dart';
+import 'pantalla_tenderos.dart';
 import '../../inventario/vistas/pantalla_inventario.dart';
 import '../../ventas/vistas/pantalla_nueva_venta.dart';
 import '../../ventas/vistas/pantalla_historial_ventas.dart';
@@ -69,13 +70,12 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
     if (mounted) {
       Navigator.of(context).pushAndRemoveUntil(
         MaterialPageRoute(builder: (_) => const PantallaLogin()),
-            (route) => false,
+        (route) => false,
       );
     }
   }
 
   // Abre una pantalla y, al volver, refresca el dashboard
-  // (por si se hizo una venta o una entrada de mercancía)
   Future<void> _abrirPantalla(Widget pantallaDestino) async {
     await Navigator.push(
       context,
@@ -89,9 +89,9 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
   // Convierte 50808.0 en "$50.808"
   String _formatearPesos(double valor) {
     final textoConPuntos = valor.round().toString().replaceAllMapped(
-      RegExp(r'\B(?=(\d{3})+(?!\d))'),
+          RegExp(r'\B(?=(\d{3})+(?!\d))'),
           (coincidencia) => '.',
-    );
+        );
     return '\$$textoConPuntos';
   }
 
@@ -109,18 +109,18 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
         actions: [
           _cerrandoSesion
               ? const Padding(
-            padding: EdgeInsets.all(16),
-            child: SizedBox(
-              width: 20,
-              height: 20,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            ),
-          )
+                  padding: EdgeInsets.all(16),
+                  child: SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                )
               : IconButton(
-            icon: const Icon(Icons.logout),
-            tooltip: 'Cerrar sesión',
-            onPressed: _cerrarSesion,
-          ),
+                  icon: const Icon(Icons.logout),
+                  tooltip: 'Cerrar sesión',
+                  onPressed: _cerrarSesion,
+                ),
         ],
       ),
       body: _sesion!.esAdmin ? _construirVistaAdmin() : _construirVistaTienda(),
@@ -138,14 +138,26 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
   }
 
   Widget _construirVistaTienda() {
+    final sesion = _sesion!;
     return RefreshIndicator(
       onRefresh: _cargarResumen,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.all(16),
         children: [
+          // Sesión guardada antes de existir los roles
+          if (sesion.rol == null)
+            const Card(
+              color: Color(0xFFFFF3E0),
+              child: Padding(
+                padding: EdgeInsets.all(12),
+                child: Text(
+                  'Cierra sesión y vuelve a entrar para actualizar tus permisos.',
+                ),
+              ),
+            ),
           Text(
-            'Resumen de hoy',
+            sesion.esPropietario ? 'Resumen de hoy' : 'Mis ventas de hoy',
             style: Theme.of(context).textTheme.titleLarge,
           ),
           const SizedBox(height: 12),
@@ -180,6 +192,7 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
     }
 
     final resumen = _resumenDelDia!;
+    final esPropietario = _sesion!.esPropietario;
     final hayStockBajo = resumen.cantidadProductosStockBajo > 0;
 
     return GridView.count(
@@ -192,7 +205,7 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
       children: [
         _TarjetaResumen(
           icono: Icons.attach_money,
-          titulo: 'Vendido hoy',
+          titulo: esPropietario ? 'Vendido hoy' : 'Vendiste hoy',
           valor: _formatearPesos(resumen.totalVendido),
           colorIcono: Colors.green,
         ),
@@ -202,12 +215,14 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
           valor: '${resumen.cantidadTransacciones}',
           colorIcono: Colors.blue,
         ),
-        _TarjetaResumen(
-          icono: Icons.trending_up,
-          titulo: 'Ganancia estimada',
-          valor: _formatearPesos(resumen.gananciaEstimada),
-          colorIcono: Colors.teal,
-        ),
+        // La ganancia y el stock bajo son solo del propietario
+        if (esPropietario)
+          _TarjetaResumen(
+            icono: Icons.trending_up,
+            titulo: 'Ganancia estimada',
+            valor: _formatearPesos(resumen.gananciaEstimada),
+            colorIcono: Colors.teal,
+          ),
         _TarjetaResumen(
           icono: Icons.star,
           titulo: 'Más vendido',
@@ -217,20 +232,22 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
               : null,
           colorIcono: Colors.orange,
         ),
-        _TarjetaResumen(
-          icono: hayStockBajo ? Icons.warning_amber : Icons.check_circle,
-          titulo: 'Stock bajo',
-          valor: hayStockBajo
-              ? '${resumen.cantidadProductosStockBajo} productos'
-              : 'Todo en orden',
-          colorIcono: hayStockBajo ? Colors.red : Colors.green,
-          alPresionar: () => _abrirPantalla(const PantallaInventario()),
-        ),
+        if (esPropietario)
+          _TarjetaResumen(
+            icono: hayStockBajo ? Icons.warning_amber : Icons.check_circle,
+            titulo: 'Stock bajo',
+            valor: hayStockBajo
+                ? '${resumen.cantidadProductosStockBajo} productos'
+                : 'Todo en orden',
+            colorIcono: hayStockBajo ? Colors.red : Colors.green,
+            alPresionar: () => _abrirPantalla(const PantallaInventario()),
+          ),
       ],
     );
   }
 
   Widget _construirBotonesNavegacion() {
+    final esPropietario = _sesion!.esPropietario;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -242,21 +259,29 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
         const SizedBox(height: 12),
         ElevatedButton.icon(
           icon: const Icon(Icons.inventory_2),
-          label: const Text('Inventario'),
+          label: Text(esPropietario ? 'Inventario' : 'Consultar inventario'),
           onPressed: () => _abrirPantalla(const PantallaInventario()),
         ),
         const SizedBox(height: 12),
         ElevatedButton.icon(
           icon: const Icon(Icons.receipt_long),
-          label: const Text('Historial de ventas'),
+          label: Text(esPropietario ? 'Historial de ventas' : 'Mis ventas'),
           onPressed: () => _abrirPantalla(const PantallaHistorialVentas()),
         ),
-        const SizedBox(height: 12),
-        ElevatedButton.icon(
-          icon: const Icon(Icons.local_shipping),
-          label: const Text('Entrada de mercancía'),
-          onPressed: () => _abrirPantalla(const PantallaNuevaEntrada()),
-        ),
+        if (esPropietario) ...[
+          const SizedBox(height: 12),
+          ElevatedButton.icon(
+            icon: const Icon(Icons.local_shipping),
+            label: const Text('Entrada de mercancía'),
+            onPressed: () => _abrirPantalla(const PantallaNuevaEntrada()),
+          ),
+          const SizedBox(height: 12),
+          ElevatedButton.icon(
+            icon: const Icon(Icons.people),
+            label: const Text('Mis tenderos'),
+            onPressed: () => _abrirPantalla(const PantallaTenderos()),
+          ),
+        ],
       ],
     );
   }

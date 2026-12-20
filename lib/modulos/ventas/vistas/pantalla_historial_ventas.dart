@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../datos/modelo_venta.dart';
 import '../datos/repositorio_ventas.dart';
+import '../../autenticacion/datos/repositorio_auth.dart';
 
 class PantallaHistorialVentas extends StatefulWidget {
   const PantallaHistorialVentas({super.key});
@@ -16,6 +17,7 @@ class _PantallaHistorialVentasState extends State<PantallaHistorialVentas> {
   List<ModeloVenta> _ventas = [];
   bool _cargando = true;
   String? _error;
+  bool _esPropietario = false;
 
   String? _metodoPago;        // null = todos
   String? _estado;            // null = todos
@@ -32,7 +34,13 @@ class _PantallaHistorialVentasState extends State<PantallaHistorialVentas> {
   @override
   void initState() {
     super.initState();
+    _cargarRol();
     _cargar();
+  }
+
+  Future<void> _cargarRol() async {
+    final s = await RepositorioAuth().obtenerSesionActual();
+    if (mounted) setState(() => _esPropietario = s?.esPropietario ?? false);
   }
 
   String _fecha(DateTime d) =>
@@ -189,7 +197,7 @@ class _PantallaHistorialVentasState extends State<PantallaHistorialVentas> {
                         fontSize: 20, fontWeight: FontWeight.bold)),
               ],
             ),
-            if (!v.estaAnulada) ...[
+            if (!v.estaAnulada && _esPropietario) ...[
               const SizedBox(height: 16),
               SizedBox(
                 width: double.infinity,
@@ -224,71 +232,72 @@ class _PantallaHistorialVentasState extends State<PantallaHistorialVentas> {
       body: Column(
         children: [
           // Filtros
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              children: [
-                ActionChip(
-                  avatar: const Icon(Icons.date_range, size: 18),
-                  label: Text(_rango == null
-                      ? 'Fechas'
-                      : '${_fecha(_rango!.start)} → ${_fecha(_rango!.end)}'),
-                  onPressed: _elegirRango,
-                ),
-                PopupMenuButton<String?>(
-                  onSelected: (v) {
-                    setState(() => _metodoPago = v);
-                    _cargar();
-                  },
-                  itemBuilder: (_) => [
-                    const PopupMenuItem(value: null, child: Text('Todos')),
-                    ..._metodos.entries.map((e) =>
-                        PopupMenuItem(value: e.key, child: Text(e.value))),
-                  ],
-                  child: Chip(
-                    avatar: const Icon(Icons.payments_outlined, size: 18),
-                    label: Text(_metodoPago == null
-                        ? 'Método de pago'
-                        : _metodos[_metodoPago]!),
-                  ),
-                ),
-                PopupMenuButton<String?>(
-                  onSelected: (v) {
-                    setState(() => _estado = v);
-                    _cargar();
-                  },
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(value: null, child: Text('Todas')),
-                    PopupMenuItem(value: 'activa', child: Text('Activas')),
-                    PopupMenuItem(value: 'anulada', child: Text('Anuladas')),
-                  ],
-                  child: Chip(
-                    avatar: const Icon(Icons.filter_list, size: 18),
-                    label: Text(_estado == null
-                        ? 'Estado'
-                        : _estado == 'activa'
-                            ? 'Activas'
-                            : 'Anuladas'),
-                  ),
-                ),
-                if (hayFiltros)
+          if (_esPropietario)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
                   ActionChip(
-                    avatar: const Icon(Icons.clear, size: 18),
-                    label: const Text('Limpiar'),
-                    onPressed: () {
-                      setState(() {
-                        _metodoPago = null;
-                        _estado = null;
-                        _rango = null;
-                      });
+                    avatar: const Icon(Icons.date_range, size: 18),
+                    label: Text(_rango == null
+                        ? 'Fechas'
+                        : '${_fecha(_rango!.start)} → ${_fecha(_rango!.end)}'),
+                    onPressed: _elegirRango,
+                  ),
+                  PopupMenuButton<String?>(
+                    onSelected: (v) {
+                      setState(() => _metodoPago = v);
                       _cargar();
                     },
+                    itemBuilder: (_) => [
+                      const PopupMenuItem(value: null, child: Text('Todos')),
+                      ..._metodos.entries.map((e) =>
+                          PopupMenuItem(value: e.key, child: Text(e.value))),
+                    ],
+                    child: Chip(
+                      avatar: const Icon(Icons.payments_outlined, size: 18),
+                      label: Text(_metodoPago == null
+                          ? 'Método de pago'
+                          : _metodos[_metodoPago]!),
+                    ),
                   ),
-              ],
+                  PopupMenuButton<String?>(
+                    onSelected: (v) {
+                      setState(() => _estado = v);
+                      _cargar();
+                    },
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(value: null, child: Text('Todas')),
+                      PopupMenuItem(value: 'activa', child: Text('Activas')),
+                      PopupMenuItem(value: 'anulada', child: Text('Anuladas')),
+                    ],
+                    child: Chip(
+                      avatar: const Icon(Icons.filter_list, size: 18),
+                      label: Text(_estado == null
+                          ? 'Estado'
+                          : _estado == 'activa'
+                              ? 'Activas'
+                              : 'Anuladas'),
+                    ),
+                  ),
+                  if (hayFiltros)
+                    ActionChip(
+                      avatar: const Icon(Icons.clear, size: 18),
+                      label: const Text('Limpiar'),
+                      onPressed: () {
+                        setState(() {
+                          _metodoPago = null;
+                          _estado = null;
+                          _rango = null;
+                        });
+                        _cargar();
+                      },
+                    ),
+                ],
+              ),
             ),
-          ),
 
           // Resumen
           if (!_cargando && _error == null)
