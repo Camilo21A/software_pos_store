@@ -21,12 +21,15 @@ class ModeloResumenDia {
     return ModeloResumenDia(
       totalVendido: double.parse(json['total_vendido'].toString()),
       cantidadTransacciones: json['cantidad_transacciones'] as int,
-      gananciaEstimada: double.parse(json['ganancia_estimada'].toString()),
+      gananciaEstimada: json['ganancia_estimada'] == null
+          ? 0
+          : double.parse(json['ganancia_estimada'].toString()),
       nombreProductoMasVendido:
       productoMasVendido != null ? productoMasVendido['nombre'] : null,
       unidadesProductoMasVendido:
       productoMasVendido != null ? productoMasVendido['unidades'] as int : 0,
-      cantidadProductosStockBajo: json['cantidad_productos_stock_bajo'] as int,
+      cantidadProductosStockBajo:
+          (json['cantidad_productos_stock_bajo'] ?? 0) as int,
     );
   }
 }
