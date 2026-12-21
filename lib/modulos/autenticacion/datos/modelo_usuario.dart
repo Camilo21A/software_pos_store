@@ -15,7 +15,18 @@ class ModeloTienda {
 class SesionUsuario {
   final String token;
   final bool esAdmin;
+  final String? rol; // 'propietario', 'tendero' o null (admin o sesión antigua)
   final ModeloTienda? tienda;
 
-  SesionUsuario({required this.token, required this.esAdmin, this.tienda});
+  SesionUsuario({
+    required this.token,
+    required this.esAdmin,
+    this.rol,
+    this.tienda,
+  });
+
+  bool get esPropietario => !esAdmin && rol == 'propietario';
+
+  // Sin rol conocido se trata como tendero: lo más restrictivo
+  bool get esTendero => !esAdmin && rol != 'propietario';
 }
