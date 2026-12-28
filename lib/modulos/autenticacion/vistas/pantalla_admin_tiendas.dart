@@ -2,6 +2,8 @@
 import 'package:flutter/material.dart';
 import '../datos/modelo_tienda.dart';
 import '../datos/repositorio_admin.dart';
+import '../datos/repositorio_tenderos.dart' show mensajeError;
+import 'pantalla_nueva_tienda.dart';
 
 class PantallaAdminTiendas extends StatefulWidget {
   const PantallaAdminTiendas({super.key});
@@ -26,29 +28,52 @@ class _PantallaAdminTiendasState extends State<PantallaAdminTiendas> {
     });
   }
 
-  Future<void> _toggleTienda(ModeloTienda tienda) async {
-    final accion = tienda.activa ? 'desactivar' : 'activar';
+  void _aviso(String texto, Color color) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(texto), backgroundColor: color),
+    );
+  }
 
-    // Pide confirmación antes de cambiar el estado
+  Future<void> _nuevaTienda() async {
+    final creada = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (_) => const PantallaNuevaTienda()),
+    );
+    if (creada == true) _cargarTiendas();
+  }
+
+  Future<void> _cambiarEstado(ModeloTienda tienda) async {
+    final reactivar = tienda.enModoConsulta || tienda.desactivacionProgramada;
+
     final confirmar = await showDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
-        title: Text('¿${accion[0].toUpperCase()}${accion.substring(1)} tienda?'),
+        title: Text(
+          tienda.enModoConsulta
+              ? '¿Reactivar tienda?'
+              : tienda.desactivacionProgramada
+                  ? '¿Cancelar la desactivación?'
+                  : '¿Programar desactivación?',
+        ),
         content: Text(
-          'Vas a $accion "${tienda.nombre}".\n'
-              '${tienda.activa ? 'La tienda no podrá registrar nuevas ventas.' : 'La tienda podrá operar normalmente.'}',
+          reactivar
+              ? 'La tienda "${tienda.nombre}" volverá a operar con normalidad.'
+              : 'La tienda "${tienda.nombre}" seguirá operando durante 15 días '
+                  'y verá un aviso. Después pasará a modo consulta: podrá ver '
+                  'sus registros, pero no registrar ventas ni modificar datos. '
+                  'Puedes cancelarlo antes de esa fecha.',
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancelar'),
+            child: const Text('Volver'),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            style: tienda.activa
-                ? FilledButton.styleFrom(backgroundColor: Colors.red)
-                : null,
-            child: Text(accion[0].toUpperCase() + accion.substring(1)),
+            style: reactivar
+                ? null
+                : FilledButton.styleFrom(backgroundColor: Colors.red),
+            child: Text(reactivar ? 'Confirmar' : 'Programar'),
           ),
         ],
       ),
@@ -57,25 +82,19 @@ class _PantallaAdminTiendasState extends State<PantallaAdminTiendas> {
     if (confirmar != true) return;
 
     try {
-      await _repo.toggleTienda(tienda.id);
-      _cargarTiendas(); // recarga la lista completa
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Tienda "${tienda.nombre}" ${tienda.activa ? 'desactivada' : 'activada'}'),
-            backgroundColor: tienda.activa ? Colors.orange : Colors.green,
-          ),
+      final actualizada = await _repo.toggleTienda(tienda.id);
+      _cargarTiendas();
+      if (!mounted) return;
+      if (actualizada.desactivacionProgramada) {
+        _aviso(
+          'Desactivación programada: ${actualizada.diasRestantes ?? 15} días',
+          Colors.orange,
         );
+      } else {
+        _aviso('Tienda "${tienda.nombre}" reactivada', Colors.green);
       }
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Error al $accion la tienda: $e'),
-            backgroundColor: Colors.red,
-          ),
-        );
-      }
+      if (mounted) _aviso(mensajeError(e), Colors.red);
     }
   }
 
@@ -92,16 +111,18 @@ class _PantallaAdminTiendasState extends State<PantallaAdminTiendas> {
           ),
         ],
       ),
+      floatingActionButton: FloatingActionButton.extended(
+        icon: const Icon(Icons.add_business),
+        label: const Text('Nueva tienda'),
+        onPressed: _nuevaTienda,
+      ),
       body: FutureBuilder<List<ModeloTienda>>(
         future: _futureTiendas,
         builder: (context, snapshot) {
-
-          // Cargando
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(child: CircularProgressIndicator());
           }
 
-          // Error
           if (snapshot.hasError) {
             return Center(
               child: Column(
@@ -123,7 +144,6 @@ class _PantallaAdminTiendasState extends State<PantallaAdminTiendas> {
 
           final tiendas = snapshot.data ?? [];
 
-          // Sin tiendas
           if (tiendas.isEmpty) {
             return const Center(
               child: Column(
@@ -138,16 +158,15 @@ class _PantallaAdminTiendasState extends State<PantallaAdminTiendas> {
             );
           }
 
-          // Lista de tiendas
           return ListView.separated(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
             itemCount: tiendas.length,
             separatorBuilder: (_, __) => const SizedBox(height: 8),
             itemBuilder: (context, index) {
               final tienda = tiendas[index];
               return _TarjetaTienda(
                 tienda: tienda,
-                onToggle: () => _toggleTienda(tienda),
+                onCambiarEstado: () => _cambiarEstado(tienda),
               );
             },
           );
@@ -157,73 +176,94 @@ class _PantallaAdminTiendasState extends State<PantallaAdminTiendas> {
   }
 }
 
-// Widget separado para cada tarjeta de tienda
 class _TarjetaTienda extends StatelessWidget {
   final ModeloTienda tienda;
-  final VoidCallback onToggle;
+  final VoidCallback onCambiarEstado;
 
-  const _TarjetaTienda({required this.tienda, required this.onToggle});
+  const _TarjetaTienda({required this.tienda, required this.onCambiarEstado});
+
+  Color get _color {
+    if (tienda.enModoConsulta) return Colors.red;
+    if (tienda.desactivacionProgramada) return Colors.orange;
+    return Colors.green;
+  }
+
+  String get _textoAccion {
+    if (tienda.enModoConsulta) return 'Reactivar';
+    if (tienda.desactivacionProgramada) return 'Cancelar desactivación';
+    return 'Programar desactivación';
+  }
 
   @override
   Widget build(BuildContext context) {
+    final color = _color;
     return Card(
       elevation: 0,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
-        side: BorderSide(
-          color: tienda.activa
-              ? Colors.green.withOpacity(0.4)
-              : Colors.red.withOpacity(0.3),
-        ),
+        side: BorderSide(color: color.withOpacity(0.4)),
       ),
-      child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        leading: CircleAvatar(
-          backgroundColor: tienda.activa
-              ? Colors.green.withOpacity(0.15)
-              : Colors.red.withOpacity(0.1),
-          child: Icon(
-            Icons.store,
-            color: tienda.activa ? Colors.green : Colors.red,
-          ),
-        ),
-        title: Text(
-          tienda.nombre,
-          style: const TextStyle(fontWeight: FontWeight.w500),
-        ),
-        subtitle: Column(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (tienda.direccion != null && tienda.direccion!.isNotEmpty)
-              Text(tienda.direccion!,
-                  style: const TextStyle(fontSize: 12)),
-            if (tienda.telefono != null && tienda.telefono!.isNotEmpty)
-              Text(tienda.telefono!,
-                  style: const TextStyle(fontSize: 12)),
-            const SizedBox(height: 4),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-              decoration: BoxDecoration(
-                color: tienda.activa
-                    ? Colors.green.withOpacity(0.1)
-                    : Colors.red.withOpacity(0.1),
-                borderRadius: BorderRadius.circular(99),
-              ),
-              child: Text(
-                tienda.activa ? 'Activa' : 'Desactivada',
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w500,
-                  color: tienda.activa ? Colors.green : Colors.red,
+            Row(
+              children: [
+                CircleAvatar(
+                  backgroundColor: color.withOpacity(0.15),
+                  child: Icon(Icons.store, color: color),
                 ),
-              ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        tienda.nombre,
+                        style: const TextStyle(
+                            fontWeight: FontWeight.w500, fontSize: 16),
+                      ),
+                      if (tienda.direccion != null &&
+                          tienda.direccion!.isNotEmpty)
+                        Text(tienda.direccion!,
+                            style: const TextStyle(fontSize: 12)),
+                      if (tienda.telefono != null &&
+                          tienda.telefono!.isNotEmpty)
+                        Text(tienda.telefono!,
+                            style: const TextStyle(fontSize: 12)),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: color.withOpacity(0.1),
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                  child: Text(
+                    tienda.estadoTexto,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w500,
+                      color: color,
+                    ),
+                  ),
+                ),
+                const Spacer(),
+                TextButton(
+                  onPressed: onCambiarEstado,
+                  child: Text(_textoAccion),
+                ),
+              ],
             ),
           ],
-        ),
-        trailing: Switch(
-          value: tienda.activa,
-          activeColor: Colors.green,
-          onChanged: (_) => onToggle(),
         ),
       ),
     );
