@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import '../datos/repositorio_auth.dart';
-import '../datos/modelo_usuario.dart';
+import '../datos/modelo_usuario.dart' show SesionUsuario;
+import '../datos/modelo_tienda.dart';
+import '../datos/repositorio_tienda.dart';
 import 'pantalla_login.dart';
 import 'pantalla_admin_tiendas.dart';
 import 'pantalla_tenderos.dart';
@@ -24,6 +26,7 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
 
   bool _cerrandoSesion = false;
   SesionUsuario? _sesion;
+  ModeloTienda? _tienda;
 
   ModeloResumenDia? _resumenDelDia;
   bool _cargandoResumen = false;
@@ -42,6 +45,7 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
 
     // El admin no tiene tienda, así que solo cargamos el resumen para tiendas
     if (sesion != null && !sesion.esAdmin) {
+      await _cargarTienda();
       await _cargarResumen();
     }
   }
@@ -64,6 +68,15 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
     }
   }
 
+  Future<void> _cargarTienda() async {
+    try {
+      final t = await RepositorioTienda().obtenerMiTienda();
+      if (mounted) setState(() => _tienda = t);
+    } catch (_) {
+      // Si falla, la app sigue sin aviso; el servidor igual bloquea la escritura
+    }
+  }
+
   Future<void> _cerrarSesion() async {
     setState(() => _cerrandoSesion = true);
     await _repositorio.logout();
@@ -83,6 +96,7 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
     );
     if (mounted && _sesion != null && !_sesion!.esAdmin) {
       _cargarResumen();
+      _cargarTienda();
     }
   }
 
@@ -137,14 +151,57 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
     );
   }
 
+  Widget _construirAvisoTienda() {
+    final t = _tienda;
+    if (t == null) return const SizedBox.shrink();
+
+    final String texto;
+    final Color color;
+    if (t.enModoConsulta) {
+      texto = 'Tu tienda está en modo consulta: puedes ver tus registros, '
+          'pero no registrar ventas ni modificar datos. '
+          'Habla con el administrador.';
+      color = Colors.red;
+    } else if (t.desactivacionProgramada && t.diasRestantes != null) {
+      texto = 'Tu tienda pasará a modo consulta en ${t.diasRestantes} '
+          '${t.diasRestantes == 1 ? 'día' : 'días'}. '
+          'Después podrás ver tus registros, pero no modificarlos.';
+      color = Colors.orange;
+    } else {
+      return const SizedBox.shrink();
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Card(
+        color: color.withValues(alpha: 0.1),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.info_outline, color: color),
+              const SizedBox(width: 12),
+              Expanded(child: Text(texto)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _construirVistaTienda() {
     final sesion = _sesion!;
     return RefreshIndicator(
-      onRefresh: _cargarResumen,
+      onRefresh: () async {
+        await _cargarTienda();
+        await _cargarResumen();
+      },
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.all(16),
         children: [
+          _construirAvisoTienda(),
           // Sesión guardada antes de existir los roles
           if (sesion.rol == null)
             const Card(
@@ -248,13 +305,17 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
 
   Widget _construirBotonesNavegacion() {
     final esPropietario = _sesion!.esPropietario;
+    final enConsulta = _tienda?.enModoConsulta ?? false;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         ElevatedButton.icon(
           icon: const Icon(Icons.point_of_sale),
           label: const Text('Nueva venta'),
-          onPressed: () => _abrirPantalla(const PantallaNuevaVenta()),
+          onPressed: enConsulta
+              ? null
+              : () => _abrirPantalla(const PantallaNuevaVenta()),
         ),
         const SizedBox(height: 12),
         ElevatedButton.icon(
@@ -273,7 +334,9 @@ class _PantallaPrincipalState extends State<PantallaPrincipal> {
           ElevatedButton.icon(
             icon: const Icon(Icons.local_shipping),
             label: const Text('Entrada de mercancía'),
-            onPressed: () => _abrirPantalla(const PantallaNuevaEntrada()),
+            onPressed: enConsulta
+                ? null
+                : () => _abrirPantalla(const PantallaNuevaEntrada()),
           ),
           const SizedBox(height: 12),
           ElevatedButton.icon(
